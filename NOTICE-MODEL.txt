@@ -1,0 +1,21 @@
+Salam models
+Copyright (c) 2026 safisaf5
+
+These models are fine-tuned from HisnLabs Tajweed v2
+https://huggingface.co/Hisnlabs/tajweed-v2
+Copyright HisnLabs, licensed under the Apache License 2.0 (see LICENSE-APACHE-2.0.txt).
+
+Files taken from HisnLabs Tajweed v2 without changes:
+  config.json, modeling.py, inference.py, warsh.py
+
+Files changed by Salam:
+  imam.py: a qalqalah at a pause is now checked even when the phonetizer gives
+           no rule for it; listen() accepts an "onset" argument.
+  model weights (model.safetensors, onnx/): fine-tuned on more recitations.
+
+HisnLabs Tajweed v2 is itself built on tarteel-ai/whisper-base-ar-quran
+(Apache-2.0), obadx/muaalem-model-v3_2 (MIT) and quran-transcript (MIT).
+
+The Salam weights are licensed under CC BY-NC 4.0 (non-commercial), see LICENSE.
+The code, with the changes above, stays under Apache-2.0.
+Neither licence gives any rights over the training recordings.
