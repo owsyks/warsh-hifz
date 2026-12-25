@@ -109,7 +109,7 @@ const thr=w=>{const L=key(w).length;return L<=2?0.99:L<=4?0.6:0.62};
 
 // ---------- UI ----------
 NAMES.forEach((n,i)=>{const o=document.createElement("option");o.value=i+1;o.textContent=(i+1)+" — "+n;$("surah").appendChild(o)});
-fetch("warsh.json").then(r=>r.json()).then(d=>{DATA=d;load()}).catch(()=>$("msg").textContent="تعذر تحميل نص ورش (شغّل عبر خادم ويب)");
+fetch("warsh.json").then(r=>{if(!r.ok)throw 0;return r.json()}).catch(()=>fetch("https://raw.githubusercontent.com/owsyks/warsh-hifz/main/warsh.json").then(r=>r.json())).then(d=>{DATA=d;load()}).catch(()=>$("msg").textContent="تعذر تحميل نص ورش (شغّل عبر خادم ويب)");
 
 function surahVerses(){return DATA[+$("surah").value-1].verses}
 $("surah").onchange=()=>{$("from").value=1;$("to").value=Math.min(surahVerses().length,7);load()};
