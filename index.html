@@ -83,6 +83,13 @@ footer{text-align:center;color:var(--mut);font-size:.75rem;padding:14px}
 </div>
 
 <div class="panel">
+  <b>🧠 التعلّم من تصحيحاتك</b>
+  <div id="logInfo" style="color:var(--mut);font-size:.85rem;margin:6px 0"></div>
+  <div style="color:var(--mut);font-size:.8rem">إذا رفض التطبيق كلمة قرأتها صحيحة، اضغط «✔ قرأتُها صحيحة» فيتعلّم هذا النطق ويقبله بعدها. يمكنك تصدير التصحيحات لتحسين النموذج لاحقًا.</div>
+  <button id="expLog" class="sec" style="margin-top:8px;padding:6px 12px;font-size:.8rem">⬇ تصدير التصحيحات</button>
+</div>
+
+<div class="panel">
   <b>📈 تقدّمي</b> <button id="clearProg" class="sec" style="padding:4px 10px;font-size:.75rem">مسح</button>
   <div id="prog" style="margin-top:8px;color:var(--mut);font-size:.9rem">لا توجد جلسات بعد</div>
 </div>
@@ -142,8 +149,29 @@ function renderProg(){
     d.appendChild(b);box.appendChild(d);
   });
 }
+$("expLog").onclick=exportLog;updLog();
 $("clearProg").onclick=()=>{if(confirm("مسح كل التقدم؟")){localStorage.removeItem(PK);renderProg()}};
 function saveLast(){localStorage.setItem("warsh-last",JSON.stringify({s:$("surah").value,f:$("from").value,t:$("to").value}))}
+// ---------- learning from corrections ----------
+const AK="warsh-alias-v1",LK="warsh-errlog-v1";
+const jget=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}};
+let ALIAS=jget(AK,{}), lastSpoken=[], curMiss=[];
+const aliasOK=(sp,w)=>{const a=ALIAS[key(w)];return !!a&&a.includes(key(sp))};
+function logErr(rec){const l=jget(LK,[]);l.push(rec);localStorage.setItem(LK,JSON.stringify(l.slice(-1000)));updLog()}
+function updLog(){const n=jget(LK,[]).length,a=Object.values(ALIAS).reduce((x,y)=>x+y.length,0);$("logInfo").textContent=`تصحيحات محفوظة: ${n} · صيغ تعلّمها التطبيق: ${a}`}
+function acceptReading(){
+  if(pos>=words.length||!curMiss.length)return;
+  const w=words[pos],k=key(w.tok);
+  ALIAS[k]=ALIAS[k]||[];
+  curMiss.forEach(h=>{const hk=key(h);if(hk&&!ALIAS[k].includes(hk))ALIAS[k].push(hk)});
+  localStorage.setItem(AK,JSON.stringify(ALIAS));
+  logErr({t:Date.now(),surah:+$("surah").value,exp:w.tok,expKey:k,heard:curMiss.slice(),ctx:words.slice(Math.max(0,pos-2),pos+3).map(x=>x.tok).join(" ")});
+  match(lastSpoken);
+}
+function exportLog(){
+  const blob=new Blob([JSON.stringify({log:jget(LK,[]),alias:ALIAS},null,1)],{type:"application/json"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="warsh-corrections.json";a.click();
+}
 // ---------- UI ----------
 NAMES.forEach((n,i)=>{const o=document.createElement("option");o.value=i+1;o.textContent=(i+1)+" — "+n;$("surah").appendChild(o)});
 fetch("warsh.json").then(r=>{if(!r.ok)throw 0;return r.json()}).catch(()=>fetch("https://raw.githubusercontent.com/owsyks/warsh-hifz/main/warsh.json").then(r=>r.json())).then(d=>{DATA=d;try{const l=JSON.parse(localStorage.getItem("warsh-last"));if(l){$("surah").value=l.s;$("from").value=l.f;$("to").value=l.t}}catch(e){}load();renderProg()}).catch(()=>$("msg").textContent="تعذر تحميل نص ورش (شغّل عبر خادم ويب)");
@@ -192,6 +220,7 @@ function render(){
 // ---------- matching ----------
 // Process a list of spoken words starting from the pointer saved at session start.
 function match(spoken){
+  lastSpoken=spoken; curMiss=[];
   pos=base; wrongStreak=0;
   // reset states from base onward (keep errors counted from this replay)
   for(let i=base;i<words.length;i++){ if(words[i].state!=="pend")words[i].state="pend"; }
@@ -200,7 +229,7 @@ function match(spoken){
     if(pos>=words.length)break;
     if(!norm(sp))continue;
     const w=words[pos];
-    if(sim(sp,w.tok)>=thr(w.tok)){w.state="ok";pos++;wrongStreak=0;continue}
+    if(sim(sp,w.tok)>=thr(w.tok)||aliasOK(sp,w.tok)){w.state="ok";pos++;wrongStreak=0;curMiss=[];continue}
     // lookahead: user skipped 1-2 words
     let jumped=false;
     for(let d=1;d<=2&&pos+d<words.length;d++){
@@ -211,11 +240,11 @@ function match(spoken){
       }
     }
     if(jumped)continue;
-    wrongStreak++;
+    wrongStreak++;curMiss.push(sp);
     if(wrongStreak>=2){ w.state="bad"; w.el.classList.add("hint"); }
   }
   render();
-  if(wrongStreak>=2&&pos<words.length){words[pos].el.classList.add("hint");$("msg").textContent="⚠️ راجع الكلمة المظللة وأعدها"}
+  if(wrongStreak>=2&&pos<words.length){words[pos].el.classList.add("hint");$("msg").innerHTML='⚠️ راجع الكلمة المظللة وأعدها ';const b=document.createElement("button");b.className="sec";b.textContent="✔ قرأتُها صحيحة";b.onclick=acceptReading;$("msg").appendChild(b)}
   else if(pos<words.length)$("msg").textContent="";
 }
 let errsAtBase=0;
