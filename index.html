@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0f1a17">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-192.png">
 <title>حفظ القرآن برواية ورش</title>
 <link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Cairo:wght@400;700&display=swap" rel="stylesheet">
 <style>
@@ -37,6 +41,9 @@ button.rec.on{animation:pulse 1.2s infinite}
 #live{min-height:1.6em;color:var(--mut);text-align:center;font-size:1.05rem}
 #msg{text-align:center;color:var(--cur);min-height:1.4em}
 footer{text-align:center;color:var(--mut);font-size:.75rem;padding:14px}
+#prog .it{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #ffffff12;color:var(--c)}
+#prog button{padding:3px 10px;font-size:.75rem}
+.good{color:var(--ok)}.mid{color:var(--cur)}.low{color:var(--bad)}
 .bar{height:8px;background:#ffffff18;border-radius:8px;overflow:hidden}
 .bar i{display:block;height:100%;width:0;background:var(--ok);transition:.3s}
 </style>
@@ -75,6 +82,11 @@ footer{text-align:center;color:var(--mut);font-size:.75rem;padding:14px}
   </div>
 </div>
 
+<div class="panel">
+  <b>📈 تقدّمي</b> <button id="clearProg" class="sec" style="padding:4px 10px;font-size:.75rem">مسح</button>
+  <div id="prog" style="margin-top:8px;color:var(--mut);font-size:.9rem">لا توجد جلسات بعد</div>
+</div>
+
 <footer>
   يعتمد على التعرف على الصوت في المتصفح (يُفضَّل Chrome / Edge مع الإنترنت). نص ورش: KFGQPC عبر quran-json (CC BY-SA 4.0).
   <br>ملاحظة: محرك التعرف مُدرَّب غالبًا على رواية حفص، لذا تُقبل الفروق الصوتية البسيطة في المطابقة.
@@ -107,9 +119,34 @@ function sim(a,b){
 }
 const thr=w=>{const L=key(w).length;return L<=2?0.99:L<=4?0.6:0.62};
 
+// ---------- progress (localStorage) ----------
+const PK="warsh-hifz-progress-v1";
+const getProg=()=>{try{return JSON.parse(localStorage.getItem(PK))||{}}catch(e){return {}}};
+function saveSession(){
+  const sId=+$("surah").value,f=+$("from").value,t=+$("to").value,k=sId+":"+f+"-"+t;
+  const okc=words.filter(w=>w.state==="ok").length, acc=Math.round(100*okc/words.length);
+  const p=getProg(), o=p[k]||{s:sId,f,t,best:0,n:0};
+  o.n++;o.last=acc;o.best=Math.max(o.best,acc);o.d=Date.now();p[k]=o;
+  localStorage.setItem(PK,JSON.stringify(p));renderProg();
+}
+function renderProg(){
+  const list=Object.values(getProg()).sort((a,b)=>b.d-a.d), box=$("prog");
+  if(!list.length){box.textContent="لا توجد جلسات بعد";return}
+  box.innerHTML="";
+  list.forEach(o=>{
+    const d=document.createElement("div");d.className="it";
+    const c=o.last>=90?"good":o.last>=70?"mid":"low";
+    d.innerHTML=`<span>${NAMES[o.s-1]} ${o.f}–${o.t} · آخر نتيجة <b class="${c}">${o.last}%</b> · أفضل ${o.best}% · ${o.n} مرّات${o.last<80?" · 🔁 تحتاج مراجعة":""}</span>`;
+    const b=document.createElement("button");b.className="sec";b.textContent="تسميع";
+    b.onclick=()=>{$("surah").value=o.s;$("from").value=o.f;$("to").value=o.t;load();scrollTo({top:0,behavior:"smooth"})};
+    d.appendChild(b);box.appendChild(d);
+  });
+}
+$("clearProg").onclick=()=>{if(confirm("مسح كل التقدم؟")){localStorage.removeItem(PK);renderProg()}};
+function saveLast(){localStorage.setItem("warsh-last",JSON.stringify({s:$("surah").value,f:$("from").value,t:$("to").value}))}
 // ---------- UI ----------
 NAMES.forEach((n,i)=>{const o=document.createElement("option");o.value=i+1;o.textContent=(i+1)+" — "+n;$("surah").appendChild(o)});
-fetch("warsh.json").then(r=>{if(!r.ok)throw 0;return r.json()}).catch(()=>fetch("https://raw.githubusercontent.com/owsyks/warsh-hifz/main/warsh.json").then(r=>r.json())).then(d=>{DATA=d;load()}).catch(()=>$("msg").textContent="تعذر تحميل نص ورش (شغّل عبر خادم ويب)");
+fetch("warsh.json").then(r=>{if(!r.ok)throw 0;return r.json()}).catch(()=>fetch("https://raw.githubusercontent.com/owsyks/warsh-hifz/main/warsh.json").then(r=>r.json())).then(d=>{DATA=d;try{const l=JSON.parse(localStorage.getItem("warsh-last"));if(l){$("surah").value=l.s;$("from").value=l.f;$("to").value=l.t}}catch(e){}load();renderProg()}).catch(()=>$("msg").textContent="تعذر تحميل نص ورش (شغّل عبر خادم ويب)");
 
 function surahVerses(){return DATA[+$("surah").value-1].verses}
 $("surah").onchange=()=>{$("from").value=1;$("to").value=Math.min(surahVerses().length,7);load()};
@@ -132,7 +169,7 @@ function load(){
     const n=document.createElement("span"); n.className="num"; n.textContent=i; box.appendChild(n); box.appendChild(document.createTextNode(" "));
   }
   box.classList.toggle("hide",$("hideMode").checked);
-  resetState();
+  saveLast();resetState();
 }
 function resetState(){
   pos=0;errs=0;wrongStreak=0;base=0;sessionStart=0;
@@ -148,7 +185,8 @@ function render(){
   $("sDone").textContent=done;$("sTotal").textContent=words.length;$("sErr").textContent=errs;
   $("sAcc").textContent=(done+errs?Math.round(100*words.filter(w=>w.state==="ok").length/(done+errs)):100)+"%";
   $("bar").style.width=(words.length?100*pos/words.length:0)+"%";
-  if(pos>=words.length&&words.length){$("msg").textContent="🎉 ما شاء الله! أتممت المقطع";stop();}
+  if(pos>=words.length&&words.length){if(!render.saved){render.saved=true;saveSession()}$("msg").textContent="🎉 ما شاء الله! أتممت المقطع";stop();}
+  else render.saved=false;
 }
 
 // ---------- matching ----------
@@ -217,6 +255,7 @@ $("mic").onclick=()=>listening?stop():start();
 $("reset").onclick=()=>{stop();resetState()};
 $("hintBtn").onclick=()=>{ if(pos<words.length){words[pos].el.classList.add("hint");words[pos].el.style.color="var(--cur)";setTimeout(()=>{words[pos]&&(words[pos].el.style.color="")},1500)} };
 $("skipBtn").onclick=()=>{ if(pos<words.length){words[pos].state="miss";errs++;pos++;base=pos;errsAtBase=errs;render()} };
+if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js"));
 </script>
 </body>
 </html>
