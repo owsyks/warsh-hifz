@@ -1,9 +1,10 @@
 // Browser Warsh Acoustic Phoneme & Tashkeel Recognition Engine
 // Runs safisaf5/salam-warsh (fp32 ONNX, 79 MB, trained on 84,331 Warsh clips)
 // directly inside the browser via onnxruntime-web WASM with Cache API persistence.
+// Supports BOTH unlimited-duration streaming live reveal AND single-word verification.
 
 import { computeWhisperMel, resampleTo16k } from "./mel.js";
-import { decodeCTC, verifyRecitation } from "./verifier.js";
+import { decodeCTC, verifyRecitation, verifyPrefixRecitation } from "./verifier.js";
 
 const MODEL_URL = "https://huggingface.co/safisaf5/salam-warsh/resolve/main/onnx/model-fp32.onnx";
 const MODEL_CACHE = "warsh-acoustic-model-v2";
@@ -12,9 +13,6 @@ const ORT_BASE = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
 let ortSession = null;
 let loadingPromise = null;
 
-/**
- * Fetch model bytes with Cache API persistence & progress callback.
- */
 async function fetchModelBytes(onProgress) {
   if ("caches" in window) {
     try {
@@ -57,7 +55,6 @@ async function fetchModelBytes(onProgress) {
     bytes = new Uint8Array(await resp.arrayBuffer());
   }
 
-  // Save in Cache API for instant offline reuse
   if ("caches" in window) {
     try {
       const cache = await caches.open(MODEL_CACHE);
@@ -67,9 +64,6 @@ async function fetchModelBytes(onProgress) {
   return bytes;
 }
 
-/**
- * Initialize ONNX Runtime Web and load safisaf5/salam-warsh model.
- */
 export async function loadWarshModel(onProgress) {
   if (ortSession) return ortSession;
   if (loadingPromise) return loadingPromise;
@@ -79,7 +73,6 @@ export async function loadWarshModel(onProgress) {
       throw new Error("مكتبة onnxruntime-web غير محمّلة");
     }
     window.ort.env.wasm.wasmPaths = ORT_BASE;
-    // Single-threaded WASM works everywhere (no SharedArrayBuffer / COOP-COEP needed)
     window.ort.env.wasm.numThreads = 1;
     window.ort.env.wasm.simd = true;
 
@@ -105,60 +98,83 @@ export function isModelLoaded() {
   return !!ortSession;
 }
 
-/**
- * Run Warsh CTC acoustic phoneme recognition on 16 kHz mono Float32Array audio.
- */
-export async function analyzeWarshAudio(audio16k, refWords, opts = {}) {
-  const session = await loadWarshModel(opts.onProgress);
-
-  // Trim leading/trailing near-silence (gentle gate) while keeping 120ms margin
-  const trimmed = trimSilence(audio16k, 16000);
-  if (trimmed.length < 16000 * 0.18) {
-    throw new Error("التسجيل قصير جدًا أو لم يُلتقط صوت واضح — تكلّم بوضوح قرب الميكروفون");
-  }
-
-  // Cap at 28.5 seconds (model limit is 30s including 0.8s silence padding)
-  const maxSamples = Math.floor(16000 * 28.5);
-  const clipped = trimmed.length > maxSamples ? trimmed.subarray(0, maxSamples) : trimmed;
-
-  // Peak-normalize quiet microphone recordings gently (avoid boosting pure noise)
+function normalizeAudio(samples) {
   let peak = 0;
-  for (let i = 0; i < clipped.length; i++) {
-    const a = Math.abs(clipped[i]);
+  for (let i = 0; i < samples.length; i++) {
+    const a = Math.abs(samples[i]);
     if (a > peak) peak = a;
   }
-  const normalized = new Float32Array(clipped.length);
+  const out = new Float32Array(samples.length);
   const gain = peak > 0.015 ? Math.min(3.5, 0.85 / peak) : 1.0;
-  for (let i = 0; i < clipped.length; i++) normalized[i] = Math.max(-1, Math.min(1, clipped[i] * gain));
+  for (let i = 0; i < samples.length; i++) {
+    const v = samples[i] * gain;
+    out[i] = v > 1 ? 1 : v < -1 ? -1 : v;
+  }
+  return out;
+}
+
+async function runWarshCTC(audio16k, onProgress) {
+  const session = await loadWarshModel(onProgress);
+  const maxSamples = Math.floor(16000 * 28.0);
+  const clipped = audio16k.length > maxSamples ? audio16k.subarray(audio16k.length - maxSamples) : audio16k;
+  const normalized = normalizeAudio(clipped);
 
   const t0 = performance.now();
   const { data: melData, frames, paddedDuration } = computeWhisperMel(normalized);
-  if (frames < 4) throw new Error("الصوت المسجّل غير كافٍ للتحليل");
+  if (frames < 4) return { decoded: { text: "", chars: [], probs: [], times: [] }, inferenceMs: 0 };
 
   const melTensor = new window.ort.Tensor("float32", melData, [1, 80, frames]);
-  // riwaya = 1 selects Warsh 'an Nafi' inside safisaf5/salam-warsh!
   const riwayaTensor = new window.ort.Tensor("int64", BigInt64Array.from([1n]), [1]);
-
   const outputs = await session.run({ mel: melTensor, riwaya: riwayaTensor });
   const lpTensor = outputs.logprobs || Object.values(outputs)[0];
   const [_, T, V] = lpTensor.dims;
 
-  const decoded = decodeCTC(lpTensor.data, T, V, paddedDuration);
-  const verification = verifyRecitation(refWords, decoded, {
-    confidenceThreshold: opts.confidenceThreshold ?? 0.70,
-    singleWord: !!opts.singleWord
-  });
-
   return {
-    ...verification,
-    decoded,
-    durationSec: clipped.length / 16000,
+    decoded: decodeCTC(lpTensor.data, T, V, paddedDuration),
     inferenceMs: Math.round(performance.now() - t0)
   };
 }
 
+/**
+ * Full-passage or single-word verification (used for single-word repeat mode).
+ */
+export async function analyzeWarshAudio(audio16k, refWords, opts = {}) {
+  const trimmed = trimSilence(audio16k, 16000);
+  if (trimmed.length < 16000 * 0.16) {
+    throw new Error("التسجيل قصير جدًا أو لم يُلتقط صوت واضح — تكلّم بوضوح قرب الميكروفون");
+  }
+  const { decoded, inferenceMs } = await runWarshCTC(trimmed, opts.onProgress);
+  const verification = verifyRecitation(refWords, decoded, {
+    confidenceThreshold: opts.confidenceThreshold ?? 0.70,
+    singleWord: !!opts.singleWord
+  });
+  return {
+    ...verification,
+    decoded,
+    durationSec: trimmed.length / 16000,
+    inferenceMs
+  };
+}
+
+/**
+ * Streaming prefix verification for unlimited live recitation & progressive word reveal.
+ * Does NOT trim leading silence so `commitTimeSec` aligns 1:1 with the rolling audio anchor.
+ */
+export async function analyzeWarshStreamSlice(slice16k, upcomingWords, opts = {}) {
+  if (!slice16k || slice16k.length < 16000 * 0.35 || !upcomingWords.length) {
+    return { matchedCount: 0, words: [], commitCount: 0, commitTimeSec: 0, decoded: { text: "" }, inferenceMs: 0 };
+  }
+  const { decoded, inferenceMs } = await runWarshCTC(slice16k, opts.onProgress);
+  const prefix = verifyPrefixRecitation(upcomingWords, decoded, {
+    confidenceThreshold: opts.confidenceThreshold ?? 0.70,
+    isFinal: !!opts.isFinal,
+    forceAdvance: !!opts.forceAdvance
+  });
+  return { ...prefix, decoded, inferenceMs };
+}
+
 function trimSilence(audio, sr) {
-  const win = Math.floor(sr * 0.02); // 20ms
+  const win = Math.floor(sr * 0.02);
   let maxRms = 0;
   const energies = [];
   for (let i = 0; i < audio.length; i += win) {
@@ -181,26 +197,35 @@ function trimSilence(audio, sr) {
 }
 
 /**
- * Clean microphone recorder returning 16 kHz mono Float32Array + live RMS level callback.
+ * Unlimited-duration streaming microphone recorder with live 16 kHz rolling buffer.
+ * Keeps memory bounded by discarding already-committed audio via `advanceAnchorBySec()`.
  */
-export class MicRecorder {
-  constructor({ onLevel, onTick, maxSec = 28 } = {}) {
+export class StreamingMicRecorder {
+  constructor({ onLevel, onTick } = {}) {
     this.onLevel = onLevel;
     this.onTick = onTick;
-    this.maxSec = maxSec;
     this.stream = null;
     this.ctx = null;
     this.proc = null;
-    this.chunks = [];
+    this.chunks16k = [];       // Array of Float32Array at 16 kHz
+    this.totalSamples = 0;     // Total samples in chunks16k
+    this.offsetSamples = 0;    // Start offset inside chunks16k[0]
     this.sampleRate = 16000;
     this.startTime = 0;
     this.timer = null;
     this.active = false;
+    this.lastSpeechMs = 0;
+    this.hadSpeechSinceAnchor = false;
   }
 
-  async start(onAutoStop) {
+  async start() {
     if (this.active) return;
-    this.chunks = [];
+    this.chunks16k = [];
+    this.totalSamples = 0;
+    this.offsetSamples = 0;
+    this.hadSpeechSinceAnchor = false;
+    this.lastSpeechMs = 0;
+
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
@@ -220,16 +245,21 @@ export class MicRecorder {
     proc.onaudioprocess = (e) => {
       if (!this.active) return;
       const input = e.inputBuffer.getChannelData(0);
-      const copy = new Float32Array(input.length);
-      copy.set(input);
-      this.chunks.push(copy);
 
-      if (this.onLevel) {
-        let s = 0;
-        for (let i = 0; i < input.length; i += 4) s += input[i] * input[i];
-        const rms = Math.sqrt(s / (input.length / 4));
-        this.onLevel(Math.min(1, rms * 6));
+      // Compute RMS level & simple voice activity detection
+      let s = 0;
+      for (let i = 0; i < input.length; i += 4) s += input[i] * input[i];
+      const rms = Math.sqrt(s / (input.length / 4));
+      if (rms > 0.012) {
+        this.lastSpeechMs = performance.now();
+        this.hadSpeechSinceAnchor = true;
       }
+      if (this.onLevel) this.onLevel(Math.min(1, rms * 6));
+
+      // Downsample block immediately to 16 kHz with light anti-alias smoothing
+      const block16k = this._downsampleBlock(input, this.sampleRate);
+      this.chunks16k.push(block16k);
+      this.totalSamples += block16k.length;
     };
 
     src.connect(proc);
@@ -240,43 +270,80 @@ export class MicRecorder {
     this.timer = setInterval(() => {
       const sec = (performance.now() - this.startTime) / 1000;
       this.onTick?.(sec);
-      if (sec >= this.maxSec) {
-        onAutoStop?.();
-      }
-    }, 100);
+    }, 200);
   }
 
+  _downsampleBlock(input, srcRate) {
+    if (srcRate === 16000) {
+      const copy = new Float32Array(input.length);
+      copy.set(input);
+      return copy;
+    }
+    const ratio = srcRate / 16000;
+    const outLen = Math.floor(input.length / ratio);
+    const out = new Float32Array(outLen);
+    // Box-averaged decimation reduces aliasing when downsampling 44.1/48 kHz -> 16 kHz
+    for (let i = 0; i < outLen; i++) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(input.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += input[j];
+      out[i] = sum / (end - start);
+    }
+    return out;
+  }
+
+  /** Current unverified audio duration in seconds. */
+  getSliceDurationSec() {
+    return Math.max(0, (this.totalSamples - this.offsetSamples) / 16000);
+  }
+
+  /** Milliseconds since last detected speech energy. */
+  getSilenceMs() {
+    return this.lastSpeechMs ? Math.max(0, performance.now() - this.lastSpeechMs) : 0;
+  }
+
+  /** Snapshot current unverified 16 kHz audio slice without stopping the mic. */
+  getSlice16k() {
+    const len = this.totalSamples - this.offsetSamples;
+    if (len <= 0) return new Float32Array(0);
+    const out = new Float32Array(len);
+    let writePos = 0;
+    for (let i = 0; i < this.chunks16k.length; i++) {
+      const c = this.chunks16k[i];
+      const start = i === 0 ? this.offsetSamples : 0;
+      const slice = start > 0 ? c.subarray(start) : c;
+      out.set(slice, writePos);
+      writePos += slice.length;
+    }
+    return out;
+  }
+
+  /** Slide the rolling anchor forward by `sec` seconds, freeing old audio chunks. */
+  advanceAnchorBySec(sec) {
+    if (sec <= 0) return;
+    let drop = Math.min(this.totalSamples - this.offsetSamples, Math.floor(sec * 16000));
+    if (drop <= 0) return;
+    this.offsetSamples += drop;
+    while (this.chunks16k.length > 0 && this.offsetSamples >= this.chunks16k[0].length) {
+      const first = this.chunks16k.shift();
+      this.offsetSamples -= first.length;
+      this.totalSamples -= first.length;
+    }
+  }
+
+  /** Stop recording and return any remaining unverified 16 kHz audio slice. */
   async stop() {
     if (!this.active) return new Float32Array(0);
     this.active = false;
     clearInterval(this.timer);
     try { this.proc?.disconnect(); } catch (_) {}
     try { this.stream?.getTracks().forEach(t => t.stop()); } catch (_) {}
-    const rate = this.sampleRate;
     try { await this.ctx?.close(); } catch (_) {}
-
-    let total = 0;
-    for (const c of this.chunks) total += c.length;
-    const merged = new Float32Array(total);
-    let offset = 0;
-    for (const c of this.chunks) { merged.set(c, offset); offset += c.length; }
-    this.chunks = [];
-
-    if (rate === 16000) return merged;
-    // Use high-quality OfflineAudioContext resampling when available
-    try {
-      const targetLen = Math.ceil((merged.length * 16000) / rate);
-      const off = new OfflineAudioContext(1, targetLen, 16000);
-      const buf = off.createBuffer(1, merged.length, rate);
-      buf.copyToChannel(merged, 0);
-      const src = off.createBufferSource();
-      src.buffer = buf;
-      src.connect(off.destination);
-      src.start(0);
-      const rendered = await off.startRendering();
-      return rendered.getChannelData(0);
-    } catch (_) {
-      return resampleTo16k(merged, rate);
-    }
+    const tail = this.getSlice16k();
+    this.chunks16k = [];
+    this.totalSamples = 0;
+    this.offsetSamples = 0;
+    return tail;
   }
 }

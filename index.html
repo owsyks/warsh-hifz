@@ -55,7 +55,7 @@ button.sm{padding:6px 12px;font-size:.82rem;border-radius:9px}
   background:#0a131080;border-radius:14px;border:1px solid #ffffff10;
   margin-top:10px;
 }
-.w{display:inline-block;padding:0 5px;margin:0 1px;border-radius:8px;cursor:pointer;transition:.18s;border:1px solid transparent}
+.w{display:inline-block;padding:0 5px;margin:0 1px;border-radius:8px;cursor:pointer;transition:color .22s,background .22s,border-color .22s;border:1px solid transparent}
 .w:hover{background:#ffffff12}
 .w.sel{border-color:#fff6;background:#ffffff14}
 .w.ok{color:var(--ok);background:var(--ok-bg)}
@@ -63,6 +63,8 @@ button.sm{padding:6px 12px;font-size:.82rem;border-radius:9px}
 .w.missing{color:var(--err);text-decoration:underline wavy}
 .w.uncertain{color:var(--unc);background:var(--unc-bg);border:1px dashed var(--unc)}
 .hide .w.pend{color:transparent;background:#ffffff14;user-select:none}
+.hide .w.pend.cur{background:#f5c45128;border-color:#f5c45188}
+.w.cur{box-shadow:0 0 0 1.5px #f5c45188}
 .hide .w.pend.peek{color:var(--unc);background:var(--unc-bg)}
 .g{display:inline}
 .g-err{color:#ff5555;text-decoration:underline wavy #ff5555;font-weight:700;background:#ff555528;border-radius:4px;padding:0 1px}
@@ -135,14 +137,14 @@ footer a{color:#7bdcb5}
     <div class="row">
       <label>السورة <select id="surah"></select></label>
       <label>من آية <input id="from" type="number" min="1" value="1"></label>
-      <label>إلى آية <input id="to" type="number" min="1" value="1"></label>
+      <label>إلى آية <input id="to" type="number" min="1" value="7"></label>
       <button id="loadBtn" class="sec">عرض</button>
       <button id="prevAyah" class="sec sm" title="الآية السابقة">◀ السابقة</button>
       <button id="nextAyah" class="sec sm" title="الآية التالية">التالية ▶</button>
     </div>
     <div class="row" style="margin-top:8px;justify-content:space-between">
       <div class="row" style="gap:14px">
-        <label class="chk"><input type="checkbox" id="hideMode" checked> إخفاء الكلمات (وضع الحفظ)</label>
+        <label class="chk"><input type="checkbox" id="hideMode" checked> إخفاء الكلمات (تظهر تلقائيًا أثناء القراءة)</label>
         <label class="chk"><input type="checkbox" id="showOptMadd"> إظهار ملاحظات المدّ الاختيارية</label>
       </div>
       <button id="refAudioBtn" class="sec sm">🔊 استمع للشيخ ياسين الجزائري (ورش)</button>
@@ -202,7 +204,7 @@ footer a{color:#7bdcb5}
       <button id="resetBtn" class="sec">↺ إعادة</button>
     </div>
     <p style="text-align:center;color:var(--mut);font-size:.78rem;margin:8px 0 0">
-      اقرأ الآية أو المقطع (حتى 28 ثانية) ثم اضغط «إيقاف والتحقق» لتحليل الحروف والحركات صوتيًا. انقر على أي كلمة لإعادتها منفردة.
+      التسجيل مفتوح بلا حدّ زمني — اقرأ بتمهّل وستظهر الكلمات المخفية تلقائيًا أثناء قراءتك مع التحقق من الحروف والتشكيل. انقر على أي كلمة لإعادتها منفردة.
     </p>
   </div>
 
@@ -224,7 +226,7 @@ footer a{color:#7bdcb5}
 </div>
 
 <script type="module">
-import { loadWarshModel, isModelLoaded, analyzeWarshAudio, MicRecorder } from "./engine.js";
+import { loadWarshModel, isModelLoaded, analyzeWarshAudio, analyzeWarshStreamSlice, StreamingMicRecorder } from "./engine.js";
 import { clusterArabicWord } from "./verifier.js";
 
 const NAMES = "الفاتحة،البقرة،آل عمران،النساء،المائدة،الأنعام،الأعراف،الأنفال،التوبة،يونس،هود،يوسف،الرعد،إبراهيم،الحجر،النحل،الإسراء،الكهف،مريم،طه،الأنبياء،الحج،المؤمنون،النور،الفرقان،الشعراء،النمل،القصص،العنكبوت،الروم،لقمان،السجدة،الأحزاب،سبأ،فاطر،يس،الصافات،ص،الزمر،غافر،فصلت،الشورى،الزخرف،الدخان،الجاثية،الأحقاف،محمد،الفتح،الحجرات،ق،الذاريات،الطور،النجم،القمر،الرحمن،الواقعة،الحديد،المجادلة،الحشر،الممتحنة،الصف،الجمعة،المنافقون،التغابن،الطلاق،التحريم،الملك،القلم،الحاقة،المعارج،نوح،الجن،المزمل،المدثر،القيامة،الإنسان،المرسلات،النبأ،النازعات،عبس،التكوير،الانفطار،المطففين،الانشقاق،البروج،الطارق،الأعلى،الغاشية،الفجر،البلد،الشمس،الليل،الضحى،الشرح،التين،العلق،القدر،البينة،الزلزلة،العاديات،القارعة،التكاثر،العصر،الهمزة،الفيل،قريش،الماعون،الكوثر،الكافرون،النصر،المسد،الإخلاص،الفلق،الناس".split("،");
@@ -235,13 +237,24 @@ let currentSurah = null;
 let passageWords = [];   // [{ text, ph, waqf, taqlil, ayahId, hafs, idx, result }]
 let passageVerses = [];
 let selectedWordIdx = -1;
-let lastAttempt = null;  // For before/after comparison on repeat
+let lastAttempt = null;
 let recordingTarget = null; // null | 'passage' | { wordIdx }
 
-const recorder = new MicRecorder({
-  maxSec: 28,
+// Live streaming cursor state (no time limit!)
+let committedCursor = 0;    // First word not yet committed behind rolling audio anchor
+let revealedCursor = 0;     // Next expected word index (highlighted with subtle cursor)
+let streamLoopId = 0;
+let inferInFlight = null;
+
+function fmtTime(sec) {
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+const recorder = new StreamingMicRecorder({
   onLevel: lvl => { $("meterFill").style.width = Math.round(lvl * 100) + "%"; },
-  onTick: sec => { $("recTimer").textContent = `${sec.toFixed(1)} ث / 28 ث`; }
+  onTick: sec => { $("recTimer").textContent = fmtTime(sec); }
 });
 
 // ---------- Populate Surah Dropdown ----------
@@ -291,6 +304,7 @@ async function getSurah(sid) {
 }
 
 async function loadPassage(keepLastAttempt = false) {
+  if (recorder.active) await stopAndVerify();
   const sid = +$("surah").value;
   $("statusMsg").textContent = "جارٍ تحميل السورة...";
   try {
@@ -303,7 +317,6 @@ async function loadPassage(keepLastAttempt = false) {
   const maxAyah = currentSurah.verses.length;
   let f = Math.max(1, Math.min(maxAyah, +$("from").value || 1));
   let t = Math.max(f, Math.min(maxAyah, +$("to").value || f));
-  // Keep acoustic chunks manageable (recommend <= 3 verses per verification pass)
   $("from").value = f;
   $("to").value = t;
   $("from").max = maxAyah;
@@ -312,6 +325,8 @@ async function loadPassage(keepLastAttempt = false) {
   passageWords = [];
   passageVerses = [];
   selectedWordIdx = -1;
+  committedCursor = 0;
+  revealedCursor = 0;
   $("wordCard").style.display = "none";
   $("refAudioWrap").style.display = "none";
   if (!keepLastAttempt) {
@@ -341,18 +356,18 @@ async function loadPassage(keepLastAttempt = false) {
   localStorage.setItem("warsh-v2-last", JSON.stringify({ s: sid, f, t }));
   renderMushaf();
   updateStats();
-  $("statusMsg").textContent = passageWords.length > 35
-    ? "تنبيه: المقطع طويل نسبيًا (أكثر من 35 كلمة). يُفضّل التسميع آيةً آيةً أو آيتين لأعلى دقة صوتية."
-    : "";
+  $("statusMsg").textContent = "";
 }
 
-// ---------- Render Mushaf with Per-Grapheme Highlighting ----------
+// ---------- Render Mushaf with Live Progressive Reveal & Per-Grapheme Highlighting ----------
 function renderMushaf() {
   const box = $("mushaf");
   box.innerHTML = "";
   box.classList.toggle("hide", $("hideMode").checked);
 
   let curAyah = null;
+  let activeEl = null;
+
   passageWords.forEach((pw, i) => {
     if (curAyah !== null && pw.ayahId !== curAyah) {
       const badge = document.createElement("span");
@@ -365,7 +380,8 @@ function renderMushaf() {
 
     const span = document.createElement("span");
     const st = pw.result ? pw.result.status : "pend";
-    span.className = `w ${st}${i === selectedWordIdx ? " sel" : ""}`;
+    const isCur = recordingTarget === "passage" && i === revealedCursor && !pw.result;
+    span.className = `w ${st}${i === selectedWordIdx ? " sel" : ""}${isCur ? " cur" : ""}`;
     span.dataset.idx = i;
 
     const badSet = new Set(pw.result?.badClusters || []);
@@ -378,6 +394,7 @@ function renderMushaf() {
     });
 
     span.onclick = () => selectWord(i);
+    if (isCur) activeEl = span;
     box.appendChild(span);
     box.appendChild(document.createTextNode(" "));
   });
@@ -388,6 +405,13 @@ function renderMushaf() {
     badge.textContent = curAyah;
     box.appendChild(badge);
   }
+
+  if (activeEl && recordingTarget === "passage") {
+    const rect = activeEl.getBoundingClientRect();
+    if (rect.bottom > window.innerHeight - 80 || rect.top < 40) {
+      activeEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
 }
 
 function selectWord(i) {
@@ -397,7 +421,6 @@ function selectWord(i) {
   const card = $("wordCard");
   card.style.display = "block";
 
-  // Render word with grapheme highlights inside card
   const wcWord = $("wcWord");
   wcWord.innerHTML = "";
   const badSet = new Set(pw.result?.badClusters || []);
@@ -417,7 +440,7 @@ function selectWord(i) {
   if (!pw.result) {
     badge.className = "badge";
     badge.textContent = "لم تُفحص بعد";
-    list.innerHTML = `<li class="opt">اضغط «🎙️ أعد هذه الكلمة فقط» لفحص نطقها وتشكيلها منفردةً، أو ابدأ تسميع الآية كاملة.</li>`;
+    list.innerHTML = `<li class="opt">اضغط «🎙️ أعد هذه الكلمة فقط» لفحص نطقها وتشكيلها منفردةً، أو ابدأ التسميع لتظهر الكلمات أثناء قراءتك.</li>`;
     phBox.innerHTML = `<span>النطق الورشي المتوقّع (وقفًا): <code>${pw.waqf || pw.ph}</code></span>`;
   } else {
     const r = pw.result;
@@ -456,9 +479,20 @@ function selectWord(i) {
   }
 }
 
-function updateStats() {
+function getSummaryStats() {
   const verified = passageWords.filter(w => w.result);
-  if (!verified.length) {
+  const ok = verified.filter(w => w.result.status === "ok").length;
+  const err = verified.filter(w => w.result.status === "error" || w.result.status === "missing").length;
+  const unc = verified.filter(w => w.result.status === "uncertain").length;
+  const judged = ok + err;
+  const accuracy = judged > 0 ? Math.round((100 * ok) / judged) : (verified.length ? 100 : 0);
+  const avgConfidence = verified.length ? Math.round(verified.reduce((s, w) => s + w.result.confidence, 0) / verified.length) : 0;
+  return { verifiedCount: verified.length, okCount: ok, errorCount: err, uncertainCount: unc, missingCount: 0, accuracy, avgConfidence };
+}
+
+function updateStats() {
+  const st = getSummaryStats();
+  if (!st.verifiedCount) {
     $("sOk").textContent = "0";
     $("sErr").textContent = "0";
     $("sUnc").textContent = "0";
@@ -466,29 +500,111 @@ function updateStats() {
     $("sConf").textContent = "—";
     return;
   }
-  const ok = verified.filter(w => w.result.status === "ok").length;
-  const err = verified.filter(w => w.result.status === "error" || w.result.status === "missing").length;
-  const unc = verified.filter(w => w.result.status === "uncertain").length;
-  const judged = ok + err;
-  const acc = judged > 0 ? Math.round((100 * ok) / judged) : 100;
-  const avgConf = Math.round(verified.reduce((s, w) => s + w.result.confidence, 0) / verified.length);
-
-  $("sOk").textContent = ok;
-  $("sErr").textContent = err;
-  $("sUnc").textContent = unc;
-  $("sAcc").textContent = acc + "%";
-  $("sConf").textContent = avgConf + "%";
+  $("sOk").textContent = st.okCount;
+  $("sErr").textContent = st.errorCount;
+  $("sUnc").textContent = st.uncertainCount;
+  $("sAcc").textContent = st.accuracy + "%";
+  $("sConf").textContent = st.avgConfidence + "%";
 }
 
-// ---------- Recording & Verification Flow ----------
+// ---------- Live Streaming Verification Loop (Unlimited Duration) ----------
+function applyStreamResult(out, isFinal = false) {
+  if (out.matchedCount > 0) {
+    for (let k = 0; k < out.matchedCount; k++) {
+      const targetIdx = committedCursor + k;
+      if (targetIdx < passageWords.length) {
+        passageWords[targetIdx].result = out.words[k];
+      }
+    }
+    // Clear tentative uncommitted words past current match
+    for (let i = committedCursor + out.matchedCount; i < passageWords.length; i++) {
+      if (i >= revealedCursor) break;
+      passageWords[i].result = null;
+    }
+    revealedCursor = Math.min(passageWords.length, committedCursor + out.matchedCount);
+
+    if (out.commitCount > 0) {
+      committedCursor = Math.min(passageWords.length, committedCursor + out.commitCount);
+      if (!isFinal && out.commitTimeSec > 0) {
+        recorder.advanceAnchorBySec(out.commitTimeSec);
+      }
+    }
+
+    renderMushaf();
+    updateStats();
+  }
+}
+
+async function runLiveStreamLoop(myId) {
+  while (recorder.active && recordingTarget === "passage" && streamLoopId === myId) {
+    await new Promise(r => setTimeout(r, 750));
+    if (!recorder.active || recordingTarget !== "passage" || streamLoopId !== myId) break;
+    if (committedCursor >= passageWords.length) {
+      await stopAndVerify(true);
+      break;
+    }
+
+    const sliceSec = recorder.getSliceDurationSec();
+    if (sliceSec < 0.7 || !recorder.hadSpeechSinceAnchor) continue;
+
+    const upcoming = passageWords
+      .slice(committedCursor, Math.min(passageWords.length, committedCursor + 14))
+      .map(w => ({ text: w.text, ph: w.ph, waqf: w.waqf, taqlil: w.taqlil }));
+    if (!upcoming.length) break;
+
+    const slice16k = recorder.getSlice16k();
+    const forceAdvance = sliceSec >= 13.0;
+    const pausedBrief = recorder.getSilenceMs() >= 650;
+
+    inferInFlight = analyzeWarshStreamSlice(slice16k, upcoming, {
+      onProgress: onModelProgress,
+      isFinal: pausedBrief && sliceSec >= 1.5,
+      forceAdvance
+    });
+
+    try {
+      const out = await inferInFlight;
+      inferInFlight = null;
+      if (streamLoopId !== myId) break;
+
+      if (out.matchedCount > 0) {
+        applyStreamResult(out, false);
+        const rem = passageWords.length - revealedCursor;
+        $("statusMsg").textContent = rem > 0
+          ? `🎙️ استماع مباشر... ظهرت ${revealedCursor} / ${passageWords.length} كلمة`
+          : "🎉 أتممت المقطع!";
+        if (revealedCursor >= passageWords.length && committedCursor >= passageWords.length - 1) {
+          await stopAndVerify(true);
+          break;
+        }
+      } else if (sliceSec >= 14.0) {
+        // Prevent rolling buffer from ever exceeding model window if user paused or drifted
+        recorder.advanceAnchorBySec(5.0);
+      }
+    } catch (_) {
+      inferInFlight = null;
+    }
+  }
+}
+
+// ---------- Start / Stop Recording ----------
 async function toggleRecord(target) {
   if (recorder.active) {
-    await stopAndVerify();
+    await stopAndVerify(false);
     return;
   }
+
+  // If passage was already finished, reset for a clean repeat & compare
+  if (target === "passage" && committedCursor >= passageWords.length && passageWords.length > 0) {
+    passageWords.forEach(w => { w.result = null; });
+    committedCursor = 0;
+    revealedCursor = 0;
+    selectedWordIdx = -1;
+    $("wordCard").style.display = "none";
+  }
+
   recordingTarget = target;
 
-  // Ensure Warsh acoustic ONNX model is ready before/during first run
   if (!isModelLoaded()) {
     $("statusMsg").textContent = "جارٍ تجهيز نموذج ورش الصوتي لأول مرة...";
     try {
@@ -501,13 +617,16 @@ async function toggleRecord(target) {
   }
 
   try {
-    await recorder.start(() => stopAndVerify());
+    await recorder.start();
     $("meter").style.display = "block";
     if (target === "passage") {
-      $("micBtn").textContent = "⏹ إيقاف والتحقق الصوتي";
+      $("micBtn").textContent = "⏹ إيقاف التسميع";
       $("micBtn").classList.add("on");
       $("repeatWordBtn").disabled = true;
-      $("statusMsg").textContent = "🎙️ استماع... اقرأ المقطع بوضوح برواية ورش ثم اضغط إيقاف";
+      $("statusMsg").textContent = "🎙️ ابدأ القراءة الآن — التسجيل مفتوح بلا حدّ زمني والكلمات ستظهر تلقائيًا أثناء قراءتك";
+      renderMushaf();
+      const myId = ++streamLoopId;
+      runLiveStreamLoop(myId);
     } else {
       $("repeatWordBtn").textContent = "⏹ إيقاف وفحص الكلمة";
       $("repeatWordBtn").classList.add("on");
@@ -520,10 +639,17 @@ async function toggleRecord(target) {
   }
 }
 
-async function stopAndVerify() {
+async function stopAndVerify(autoCompleted = false) {
   const target = recordingTarget;
   recordingTarget = null;
-  const audio16k = await recorder.stop();
+  streamLoopId++;
+
+  if (inferInFlight) {
+    try { await inferInFlight; } catch (_) {}
+    inferInFlight = null;
+  }
+
+  const audioTail = await recorder.stop();
 
   $("meter").style.display = "none";
   $("recTimer").textContent = "";
@@ -534,54 +660,71 @@ async function stopAndVerify() {
   $("repeatWordBtn").classList.remove("on");
   $("repeatWordBtn").disabled = false;
 
-  if (!audio16k.length) return;
-  $("statusMsg").textContent = "⏳ جارٍ تحليل الفونيمات والتشكيل بنموذج ورش...";
+  if (target === "passage") {
+    // Run one final verification pass on any remaining audio tail
+    if (!autoCompleted && audioTail.length >= 16000 * 0.35 && committedCursor < passageWords.length) {
+      $("statusMsg").textContent = "⏳ جارٍ إنهاء تحليل الكلمات الأخيرة...";
+      try {
+        const upcoming = passageWords
+          .slice(committedCursor, Math.min(passageWords.length, committedCursor + 14))
+          .map(w => ({ text: w.text, ph: w.ph, waqf: w.waqf, taqlil: w.taqlil }));
+        const out = await analyzeWarshStreamSlice(audioTail, upcoming, {
+          onProgress: onModelProgress,
+          isFinal: true
+        });
+        applyStreamResult(out, true);
+      } catch (_) {}
+    }
 
-  try {
-    if (target === "passage") {
-      const prev = lastAttempt;
-      const refWords = passageWords.map(w => ({ text: w.text, ph: w.ph, waqf: w.waqf, taqlil: w.taqlil }));
-      const out = await analyzeWarshAudio(audio16k, refWords, { onProgress: onModelProgress, singleWord: false });
+    renderMushaf();
+    updateStats();
+    const st = getSummaryStats();
 
-      out.words.forEach((wr, i) => { passageWords[i].result = wr; });
-      renderMushaf();
-      updateStats();
-
+    if (st.verifiedCount > 0) {
       const currSummary = {
-        accuracy: out.summary.accuracy,
-        errorCount: out.summary.errorCount + out.summary.missingCount,
-        uncertainCount: out.summary.uncertainCount,
-        badWords: out.words.filter(w => w.status === "error" || w.status === "missing").map(w => w.text)
+        accuracy: st.accuracy,
+        errorCount: st.errorCount,
+        uncertainCount: st.uncertainCount,
+        badWords: passageWords.filter(w => w.result && (w.result.status === "error" || w.result.status === "missing")).map(w => w.text)
       };
 
-      // Show repeat comparison if user repeated this Ayah/passage
-      if (prev) {
-        const diff = currSummary.accuracy - prev.accuracy;
-        const fixed = prev.badWords.filter(w => !currSummary.badWords.includes(w));
+      if (lastAttempt && st.verifiedCount >= Math.min(passageWords.length, 2)) {
+        const diff = currSummary.accuracy - lastAttempt.accuracy;
+        const fixed = lastAttempt.badWords.filter(w => !currSummary.badWords.includes(w));
         const cmp = $("compareBox");
         cmp.style.display = "block";
-        cmp.innerHTML = `📊 <b>مقارنة المحاولة:</b> السابقة <b>${prev.accuracy}%</b> ← الحالية <b>${currSummary.accuracy}%</b>` +
+        cmp.innerHTML = `📊 <b>مقارنة المحاولة:</b> السابقة <b>${lastAttempt.accuracy}%</b> ← الحالية <b>${currSummary.accuracy}%</b>` +
           (diff > 0 ? ` <span class="good">(تحسّن +${diff}% 🎉)</span>` : diff < 0 ? ` <span class="low">(${diff}%)</span>` : " (نفس النسبة)") +
           (fixed.length ? `<br>✔ كلمات تم تصحيحها: <b>${fixed.join(" ، ")}</b>` : "");
       }
-      lastAttempt = currSummary;
+      if (revealedCursor >= passageWords.length) {
+        lastAttempt = currSummary;
+        saveProgress(st);
+      }
 
-      saveProgress(out.summary);
-
-      // Auto-select first error/uncertain word for instant feedback
       const firstIssueIdx = passageWords.findIndex(w => w.result && w.result.status !== "ok");
       if (firstIssueIdx >= 0) {
         selectWord(firstIssueIdx);
-        $("statusMsg").textContent = `تم التحليل في ${(out.inferenceMs / 1000).toFixed(1)} ث — انقر على الكلمات المظللة لمعرفة موضع الخطأ أو إعادتها.`;
-      } else {
+        $("statusMsg").textContent = revealedCursor >= passageWords.length
+          ? "تم إنهاء المقطع — انقر على الكلمات المظللة لمعرفة موضع الخطأ أو إعادتها."
+          : `توقفت عند الكلمة ${revealedCursor} من ${passageWords.length} — اضغط «ابدأ التسميع» للمتابعة من حيث توقفت.`;
+      } else if (revealedCursor >= passageWords.length) {
         $("wordCard").style.display = "none";
-        $("statusMsg").textContent = `🎉 ما شاء الله! قراءة مطابقة برواية ورش (${out.summary.accuracy}% · زمن التحليل ${(out.inferenceMs / 1000).toFixed(1)} ث)`;
+        $("statusMsg").textContent = `🎉 ما شاء الله! أتممت المقطع بدقة ${st.accuracy}% برواية ورش.`;
+      } else {
+        $("statusMsg").textContent = `أحسنت! وصلت إلى الكلمة ${revealedCursor} من ${passageWords.length} — اضغط «ابدأ التسميع» للمتابعة.`;
       }
-    } else if (target && typeof target.wordIdx === "number") {
+    } else {
+      $("statusMsg").textContent = "لم يُلتقط صوت مطابق للمقطع — تأكد من قرب الميكروفون وابدأ القراءة بوضوح.";
+    }
+  } else if (target && typeof target.wordIdx === "number") {
+    if (!audioTail.length) return;
+    $("statusMsg").textContent = "⏳ جارٍ فحص الكلمة...";
+    try {
       const i = target.wordIdx;
       const pw = passageWords[i];
       const prevStatus = pw.result?.status || "pend";
-      const out = await analyzeWarshAudio(audio16k, [{ text: pw.text, ph: pw.ph, waqf: pw.waqf, taqlil: pw.taqlil }], {
+      const out = await analyzeWarshAudio(audioTail, [{ text: pw.text, ph: pw.ph, waqf: pw.waqf, taqlil: pw.taqlil }], {
         onProgress: onModelProgress,
         singleWord: true
       });
@@ -597,9 +740,9 @@ async function stopAndVerify() {
       $("statusMsg").textContent = pw.result.status === "ok"
         ? `✔ أحسنت! تم تصحيح كلمة «${pw.text}» بنجاح.`
         : `نتيجة إعادة كلمة «${pw.text}» معروضة في البطاقة أدناه.`;
+    } catch (e) {
+      $("statusMsg").textContent = "⚠️ " + (e.message || "حدث خطأ أثناء فحص الكلمة");
     }
-  } catch (e) {
-    $("statusMsg").textContent = "⚠️ " + (e.message || "حدث خطأ أثناء التحليل الصوتي");
   }
 }
 
@@ -607,9 +750,10 @@ async function stopAndVerify() {
 $("refAudioBtn").onclick = () => {
   if (!passageVerses.length) return;
   const sid = +$("surah").value;
-  const v = passageVerses[0];
+  // Play the verse of the currently active word (or first verse)
+  const activeWord = passageWords[Math.min(revealedCursor, Math.max(0, passageWords.length - 1))];
+  const v = passageVerses.find(x => x.id === activeWord?.ayahId) || passageVerses[0];
   const hafsNum = Array.isArray(v.hafs) ? v.hafs[0] : v.id;
-  // Note: Surah 1 Ayah 1 in Warsh is Al-Hamd (Hafs 1:2)
   const effectiveHafs = (sid === 1 && v.id === 1 && Array.isArray(v.hafs) && v.hafs.includes(2)) ? 2 : hafsNum;
   const url = `https://everyayah.com/data/warsh/warsh_yassin_al_jazaery_64kbps/${String(sid).padStart(3, "0")}${String(effectiveHafs).padStart(3, "0")}.mp3`;
   const wrap = $("refAudioWrap");
@@ -632,7 +776,7 @@ function saveProgress(summary) {
   o.n++;
   o.last = summary.accuracy;
   o.best = Math.max(o.best, summary.accuracy);
-  o.err = summary.errorCount + summary.missingCount;
+  o.err = summary.errorCount;
   o.unc = summary.uncertainCount;
   o.d = Date.now();
   p[k] = o;
@@ -665,7 +809,12 @@ function renderProg() {
 }
 
 // ---------- Wire Controls ----------
-$("surah").onchange = () => { $("from").value = 1; $("to").value = 1; loadPassage(); };
+$("surah").onchange = async () => {
+  const s = await getSurah(+$("surah").value).catch(() => null);
+  $("from").value = 1;
+  $("to").value = Math.min(s ? s.verses.length : 7, 7);
+  loadPassage();
+};
 $("loadBtn").onclick = () => loadPassage();
 $("hideMode").onchange = () => $("mushaf").classList.toggle("hide", $("hideMode").checked);
 $("showOptMadd").onchange = () => { if (selectedWordIdx >= 0) selectWord(selectedWordIdx); };
@@ -689,12 +838,18 @@ $("peekWordBtn").onclick = () => {
   if (el) { el.classList.add("peek"); setTimeout(() => el.classList.remove("peek"), 2000); }
 };
 $("hintBtn").onclick = () => {
-  const els = $("mushaf").querySelectorAll(".w.pend");
-  els.forEach(el => el.classList.add("peek"));
-  setTimeout(() => els.forEach(el => el.classList.remove("peek")), 1800);
+  // Peek the next 2 upcoming hidden words
+  const idx = Math.min(revealedCursor, Math.max(0, passageWords.length - 1));
+  for (let k = idx; k < Math.min(passageWords.length, idx + 2); k++) {
+    const el = $("mushaf").querySelector(`.w[data-idx="${k}"]`);
+    if (el) { el.classList.add("peek"); setTimeout(() => el.classList.remove("peek"), 2000); }
+  }
 };
-$("resetBtn").onclick = () => {
+$("resetBtn").onclick = async () => {
+  if (recorder.active) await stopAndVerify(false);
   passageWords.forEach(w => { w.result = null; });
+  committedCursor = 0;
+  revealedCursor = 0;
   selectedWordIdx = -1;
   $("wordCard").style.display = "none";
   $("compareBox").style.display = "none";
@@ -714,13 +869,12 @@ $("clearProg").onclick = () => {
     if (last && last.s) {
       $("surah").value = last.s;
       $("from").value = last.f || 1;
-      $("to").value = last.t || last.f || 1;
+      $("to").value = last.t || 7;
     }
   } catch (_) {}
   renderProg();
   await loadPassage();
 
-  // Check if model is already cached locally
   if ("caches" in window) {
     try {
       const c = await caches.open("warsh-acoustic-model-v2");

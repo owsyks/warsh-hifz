@@ -1,4 +1,4 @@
-const V = "warsh-v4";
+const V = "warsh-v5";
 const CORE = [
   "./",
   "index.html",

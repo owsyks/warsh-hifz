@@ -560,3 +560,172 @@ export function verifyRecitation(refWords, decoded, opts = {}) {
     }
   };
 }
+
+/**
+ * Streaming prefix verification for unlimited-duration live recitation & progressive word reveal.
+ * Aligns `decoded` against a prefix of `refWords` (words not yet reached are NOT flagged as missing).
+ * Returns verified results ONLY for words reached so far, plus a safe audio timestamp (`commitTimeSec`)
+ * so the caller can slide its audio window forward indefinitely without hitting the 30s model cap.
+ *
+ * @param {Array} refWords - upcoming unverified words (e.g., next 12-16 words from cursor)
+ * @param {{ text: string, chars: string[], probs: number[], times: number[] }} decoded
+ * @param {Object} [opts]
+ * @param {boolean} [opts.isFinal=false] - true when user paused or stopped recording
+ * @param {boolean} [opts.forceAdvance=false] - true when audio window is getting long (>15s)
+ */
+export function verifyPrefixRecitation(refWords, decoded, opts = {}) {
+  const isFinal = !!opts.isFinal;
+  const forceAdvance = !!opts.forceAdvance;
+  const heard = decoded.text || "";
+
+  if (!refWords.length || heard.length < 2) {
+    return { matchedCount: 0, words: [], commitCount: 0, commitTimeSec: 0 };
+  }
+
+  // Build expected phoneme sequence for upcoming window
+  const spans = [];
+  let expectedFull = "";
+  for (let w = 0; w < refWords.length; w++) {
+    const rawPh = refWords[w].ph || "";
+    const start = expectedFull.length;
+    expectedFull += rawPh;
+    spans.push([start, expectedFull.length]);
+  }
+  if (!expectedFull) {
+    return { matchedCount: 0, words: [], commitCount: 0, commitTimeSec: 0 };
+  }
+
+  // Semi-global DP: align ALL of `heard` (0..m) against ANY prefix `expectedFull[0..i]`
+  const n = expectedFull.length, m = heard.length;
+  const W = m + 1;
+  const dp = new Float32Array((n + 1) * W);
+  const bt = new Uint8Array((n + 1) * W);
+
+  for (let i = 1; i <= n; i++) { dp[i * W] = i; bt[i * W] = 2; }
+  for (let j = 1; j <= m; j++) { dp[j] = j; bt[j] = 3; }
+
+  for (let i = 1; i <= n; i++) {
+    const rc = expectedFull[i - 1];
+    const rv = isVowel(rc);
+    for (let j = 1; j <= m; j++) {
+      const hc = heard[j - 1];
+      let subCost = 0;
+      if (rc !== hc) {
+        const hv = isVowel(hc);
+        if (rv && hv) subCost = 0.85;
+        else if (!rv && !hv) subCost = 1.25;
+        else subCost = 2.1;
+      }
+      const d = dp[(i - 1) * W + (j - 1)] + subCost;
+      const u = dp[(i - 1) * W + j] + 1.0;
+      const l = dp[i * W + (j - 1)] + 1.0;
+
+      if (d <= u && d <= l) { dp[i * W + j] = d; bt[i * W + j] = 1; }
+      else if (u <= l) { dp[i * W + j] = u; bt[i * W + j] = 2; }
+      else { dp[i * W + j] = l; bt[i * W + j] = 3; }
+    }
+  }
+
+  // Find best prefix endpoint `bestI` (0..n) minimizing edit distance to `heard[0..m]`
+  let bestI = 0;
+  let bestCost = dp[m]; // matching empty prefix costs m
+  for (let i = 1; i <= n; i++) {
+    const c = dp[i * W + m];
+    // Tie-break slightly in favor of advancing further when equal
+    if (c <= bestCost) {
+      bestCost = c;
+      bestI = i;
+    }
+  }
+
+  // Reject pure noise / background chatter that doesn't match the upcoming Warsh words at all
+  if (bestI < 2 || bestCost > Math.max(bestI, m) * 0.72) {
+    return { matchedCount: 0, words: [], commitCount: 0, commitTimeSec: 0 };
+  }
+
+  // Determine how many words have been reached
+  let matchedCount = 0;
+  for (let w = 0; w < spans.length; w++) {
+    const [a, z] = spans[w];
+    const len = Math.max(1, z - a);
+    if (bestI >= z) {
+      matchedCount = w + 1;
+    } else if (bestI > a) {
+      const frac = (bestI - a) / len;
+      // Reveal current partial word if finished (isFinal) or >= 75% spoken
+      if (isFinal ? frac >= 0.45 : frac >= 0.75) {
+        matchedCount = w + 1;
+      }
+      break;
+    } else {
+      break;
+    }
+  }
+
+  if (matchedCount === 0) {
+    return { matchedCount: 0, words: [], commitCount: 0, commitTimeSec: 0 };
+  }
+
+  // Backtrack from (bestI, m) to find the exact heard index corresponding to each word boundary
+  const b = new Int32Array(bestI + 1);
+  let ci = bestI, cj = m;
+  b[ci] = cj;
+  while (ci > 0 || cj > 0) {
+    const mv = bt[ci * W + cj];
+    if (mv === 1) { ci--; cj--; b[ci] = cj; }
+    else if (mv === 2) { ci--; b[ci] = cj; }
+    else { cj--; b[ci] = cj; }
+  }
+
+  // Slice `decoded` cleanly at the end of the last revealed word so trailing phonemes of the next word
+  // don't cause false "added letter" errors on the boundary word
+  const prefixEndRef = Math.min(bestI, spans[matchedCount - 1][1]);
+  const heardCut = Math.max(1, Math.min(m, b[prefixEndRef] || m));
+  const slicedDecoded = {
+    text: decoded.text.slice(0, heardCut),
+    chars: decoded.chars.slice(0, heardCut),
+    probs: decoded.probs.slice(0, heardCut),
+    times: decoded.times.slice(0, heardCut)
+  };
+
+  const prefixWords = refWords.slice(0, matchedCount);
+  const verified = verifyRecitation(prefixWords, slicedDecoded, {
+    confidenceThreshold: opts.confidenceThreshold ?? 0.70,
+    singleWord: false
+  });
+
+  // Decide how many leading words are SAFE to permanently commit and slide the audio window past:
+  // - Keep the last word uncommitted while live (allows mid-word completion or instant self-correction)
+  // - On pause/final, or if audio window is long (forceAdvance), commit more aggressively
+  let commitCount = 0;
+  if (isFinal) {
+    commitCount = matchedCount;
+  } else if (matchedCount >= 2) {
+    // Commit all words up to matchedCount - 1 (leaving the latest active word in the rolling window)
+    commitCount = matchedCount - 1;
+  } else if (forceAdvance && matchedCount >= 1) {
+    commitCount = 1;
+  }
+
+  // Compute safe audio cut timestamp (in seconds relative to start of this audio slice)
+  let commitTimeSec = 0;
+  if (commitCount > 0) {
+    const commitRefEnd = Math.min(bestI, spans[commitCount - 1][1]);
+    const commitHeardEnd = Math.min(decoded.times.length, b[commitRefEnd] || 0);
+    if (commitHeardEnd > 0 && decoded.times.length > 0) {
+      // Leave a small 0.08s overlap before the next word so onset isn't clipped
+      const tEnd = decoded.times[Math.min(commitHeardEnd - 1, decoded.times.length - 1)];
+      const tNext = commitHeardEnd < decoded.times.length ? decoded.times[commitHeardEnd] : tEnd + 0.12;
+      commitTimeSec = Math.max(0, (tEnd + tNext) * 0.5 - 0.06);
+    }
+  }
+
+  return {
+    matchedCount,
+    words: verified.words,
+    summary: verified.summary,
+    commitCount,
+    commitTimeSec
+  };
+}
+
