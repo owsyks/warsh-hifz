@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>حفظ القرآن برواية ورش</title>
+<link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Cairo:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0f1a17;--card:#17262150;--c:#e8f1ee;--mut:#8fa8a0;--ok:#3ddc97;--bad:#ff6b6b;--cur:#f5c451;--acc:#1f7a5c}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(circle at top,#173a2f,#0b1411);color:var(--c);font-family:Cairo,system-ui,sans-serif;min-height:100vh}
+header{text-align:center;padding:18px 12px 6px}
+h1{margin:0;font-size:1.5rem}
+header p{margin:4px 0 0;color:var(--mut);font-size:.9rem}
+.panel{max-width:900px;margin:12px auto;padding:14px;background:#ffffff0d;border:1px solid #ffffff18;border-radius:16px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+label{display:flex;flex-direction:column;font-size:.8rem;color:var(--mut);gap:4px}
+select,input[type=number]{background:#0b1411;color:var(--c);border:1px solid #ffffff30;border-radius:10px;padding:8px 10px;font:inherit;min-width:90px}
+button{background:var(--acc);color:#fff;border:0;border-radius:12px;padding:10px 18px;font:inherit;font-weight:700;cursor:pointer}
+button.sec{background:#ffffff18}
+button.rec{background:#d64545}
+button.rec.on{animation:pulse 1.2s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 10px #d6454530}}
+.chk{flex-direction:row;align-items:center;color:var(--c);font-size:.9rem}
+#mushaf{font-family:"Amiri Quran","KFGQPC Warsh Uthmanic Script",serif;font-size:2rem;line-height:2.5;text-align:justify;padding:8px 6px;min-height:200px}
+.w{padding:0 2px;border-radius:6px;transition:.2s}
+.w.ok{color:var(--ok)}
+.w.cur{background:#f5c45125;box-shadow:0 0 0 2px var(--cur) inset}
+.w.bad{color:var(--bad);background:#ff6b6b20}
+.w.miss{color:var(--bad);text-decoration:underline wavy}
+.hide .w.pend{color:transparent;background:#ffffff14;user-select:none}
+.hide .w.pend.cur{background:#f5c45125}
+.hide .w.hint{color:var(--cur)}
+.num{font-family:Cairo;font-size:.9rem;color:var(--cur);border:1px solid var(--cur);border-radius:50%;display:inline-block;min-width:1.9em;height:1.9em;line-height:1.8em;text-align:center;margin:0 4px}
+#stats{display:flex;gap:18px;justify-content:center;flex-wrap:wrap;color:var(--mut);font-size:.9rem}
+#stats b{color:var(--c)}
+#live{min-height:1.6em;color:var(--mut);text-align:center;font-size:1.05rem}
+#msg{text-align:center;color:var(--cur);min-height:1.4em}
+footer{text-align:center;color:var(--mut);font-size:.75rem;padding:14px}
+.bar{height:8px;background:#ffffff18;border-radius:8px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--ok);transition:.3s}
+</style>
+</head>
+<body>
+<header>
+  <h1>🕌 حافظ — مصحف ورش عن نافع</h1>
+  <p>اقرأ من حفظك، والتطبيق يستمع ويطابق قراءتك مع المصحف</p>
+</header>
+
+<div class="panel">
+  <div class="row">
+    <label>السورة <select id="surah"></select></label>
+    <label>من آية <input id="from" type="number" min="1" value="1"></label>
+    <label>إلى آية <input id="to" type="number" min="1" value="7"></label>
+    <label class="chk"><input type="checkbox" id="hideMode" checked> إخفاء الكلمات (وضع الحفظ)</label>
+    <button id="load" class="sec">عرض</button>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="bar"><i id="bar"></i></div>
+  <div id="stats" style="margin-top:8px">
+    <span>الكلمات: <b id="sDone">0</b>/<b id="sTotal">0</b></span>
+    <span>الأخطاء: <b id="sErr">0</b></span>
+    <span>الدقة: <b id="sAcc">100%</b></span>
+  </div>
+  <div id="mushaf" class="hide"></div>
+  <div id="live"></div>
+  <div id="msg"></div>
+  <div class="row" style="justify-content:center;margin-top:8px">
+    <button id="mic" class="rec">🎙️ ابدأ التسميع</button>
+    <button id="hintBtn" class="sec">💡 تلميح</button>
+    <button id="skipBtn" class="sec">⏭ تجاوز كلمة</button>
+    <button id="reset" class="sec">↺ إعادة</button>
+  </div>
+</div>
+
+<footer>
+  يعتمد على التعرف على الصوت في المتصفح (يُفضَّل Chrome / Edge مع الإنترنت). نص ورش: KFGQPC عبر quran-json (CC BY-SA 4.0).
+  <br>ملاحظة: محرك التعرف مُدرَّب غالبًا على رواية حفص، لذا تُقبل الفروق الصوتية البسيطة في المطابقة.
+</footer>
+
+<script>
+const NAMES="الفاتحة،البقرة،آل عمران،النساء،المائدة،الأنعام،الأعراف،الأنفال،التوبة،يونس،هود،يوسف،الرعد،إبراهيم،الحجر،النحل،الإسراء،الكهف،مريم،طه،الأنبياء،الحج،المؤمنون،النور،الفرقان،الشعراء،النمل،القصص،العنكبوت،الروم،لقمان،السجدة،الأحزاب،سبأ،فاطر،يس،الصافات،ص،الزمر،غافر،فصلت،الشورى،الزخرف،الدخان،الجاثية،الأحقاف،محمد،الفتح،الحجرات،ق،الذاريات،الطور،النجم،القمر،الرحمن،الواقعة،الحديد،المجادلة،الحشر،الممتحنة،الصف،الجمعة،المنافقون،التغابن،الطلاق،التحريم،الملك،القلم،الحاقة،المعارج،نوح،الجن،المزمل،المدثر،القيامة،الإنسان،المرسلات،النبأ،النازعات،عبس،التكوير،الانفطار،المطففين،الانشقاق،البروج،الطارق،الأعلى،الغاشية،الفجر،البلد،الشمس،الليل،الضحى،الشرح،التين،العلق،القدر،البينة،الزلزلة،العاديات،القارعة،التكاثر،العصر،الهمزة،الفيل،قريش،الماعون،الكوثر،الكافرون،النصر،المسد،الإخلاص،الفلق،الناس".split("،");
+const $=id=>document.getElementById(id);
+let DATA=null, words=[], pos=0, errs=0, wrongStreak=0, rec=null, listening=false, base=0, sessionStart=0;
+
+// ---------- normalization ----------
+function norm(s){
+  return s
+    .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u08D3-\u08FF\u0640\u06DF-\u06E8]/g,"")
+    .replace(/[أإآٱ]/g,"ا").replace(/ى/g,"ي").replace(/ة/g,"ه")
+    .replace(/ؤ/g,"و").replace(/ئ/g,"ي").replace(/ء/g,"")
+    .replace(/[^\u0621-\u064A]/g,"");
+}
+// phonetic key: drop long-vowel alefs & collapse so Hafs/Warsh spelling variants match
+function key(s){return norm(s).replace(/ا/g,"").replace(/[ويه]$/,m=>m);}
+function lev(a,b){
+  const m=a.length,n=b.length; if(!m)return n; if(!n)return m;
+  let p=Array.from({length:n+1},(_,i)=>i);
+  for(let i=1;i<=m;i++){const c=[i];for(let j=1;j<=n;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}
+  return p[n];
+}
+function sim(a,b){
+  const x=key(a),y=key(b); if(!x||!y)return 0;
+  const d=lev(x,y); return 1-d/Math.max(x.length,y.length);
+}
+const thr=w=>{const L=key(w).length;return L<=2?0.99:L<=4?0.6:0.62};
+
+// ---------- UI ----------
+NAMES.forEach((n,i)=>{const o=document.createElement("option");o.value=i+1;o.textContent=(i+1)+" — "+n;$("surah").appendChild(o)});
+fetch("warsh.json").then(r=>r.json()).then(d=>{DATA=d;load()}).catch(()=>$("msg").textContent="تعذر تحميل نص ورش (شغّل عبر خادم ويب)");
+
+function surahVerses(){return DATA[+$("surah").value-1].verses}
+$("surah").onchange=()=>{$("from").value=1;$("to").value=Math.min(surahVerses().length,7);load()};
+$("load").onclick=load;
+$("hideMode").onchange=()=>{$("mushaf").classList.toggle("hide",$("hideMode").checked)};
+
+function load(){
+  if(!DATA)return; stop();
+  const v=surahVerses(); let f=Math.max(1,+$("from").value||1), t=Math.min(v.length,+$("to").value||v.length);
+  if(t<f)t=f; $("from").value=f;$("to").value=t;
+  words=[]; const box=$("mushaf"); box.innerHTML="";
+  for(let i=f;i<=t;i++){
+    const verse=v[i-1];
+    verse.text.split(/\s+/).filter(Boolean).forEach(tok=>{
+      const k=norm(tok);
+      const el=document.createElement("span"); el.className="w pend"; el.textContent=tok+" ";
+      box.appendChild(el);
+      if(k) words.push({tok,k,el,state:"pend"}); else el.className="w ok";
+    });
+    const n=document.createElement("span"); n.className="num"; n.textContent=i; box.appendChild(n); box.appendChild(document.createTextNode(" "));
+  }
+  box.classList.toggle("hide",$("hideMode").checked);
+  resetState();
+}
+function resetState(){
+  pos=0;errs=0;wrongStreak=0;base=0;sessionStart=0;
+  words.forEach(w=>{w.state="pend";w.el.className="w pend"});
+  render();$("msg").textContent="";$("live").textContent="";
+}
+function render(){
+  words.forEach((w,i)=>{
+    let c="w "+(w.state==="pend"?"pend":w.state);
+    if(i===pos&&pos<words.length)c+=" cur"; w.el.className=c;
+  });
+  const done=words.filter(w=>w.state==="ok"||w.state==="miss").length;
+  $("sDone").textContent=done;$("sTotal").textContent=words.length;$("sErr").textContent=errs;
+  $("sAcc").textContent=(done+errs?Math.round(100*words.filter(w=>w.state==="ok").length/(done+errs)):100)+"%";
+  $("bar").style.width=(words.length?100*pos/words.length:0)+"%";
+  if(pos>=words.length&&words.length){$("msg").textContent="🎉 ما شاء الله! أتممت المقطع";stop();}
+}
+
+// ---------- matching ----------
+// Process a list of spoken words starting from the pointer saved at session start.
+function match(spoken){
+  pos=base; wrongStreak=0;
+  // reset states from base onward (keep errors counted from this replay)
+  for(let i=base;i<words.length;i++){ if(words[i].state!=="pend")words[i].state="pend"; }
+  let e0=errsAtBase;errs=e0;
+  for(const sp of spoken){
+    if(pos>=words.length)break;
+    if(!norm(sp))continue;
+    const w=words[pos];
+    if(sim(sp,w.tok)>=thr(w.tok)){w.state="ok";pos++;wrongStreak=0;continue}
+    // lookahead: user skipped 1-2 words
+    let jumped=false;
+    for(let d=1;d<=2&&pos+d<words.length;d++){
+      const n=words[pos+d];
+      if(key(n.tok).length>=4&&sim(sp,n.tok)>=0.75){
+        for(let j=0;j<d;j++){words[pos+j].state="miss";errs++}
+        words[pos+d].state="ok";pos+=d+1;jumped=true;wrongStreak=0;break;
+      }
+    }
+    if(jumped)continue;
+    wrongStreak++;
+    if(wrongStreak>=2){ w.state="bad"; w.el.classList.add("hint"); }
+  }
+  render();
+  if(wrongStreak>=2&&pos<words.length){words[pos].el.classList.add("hint");$("msg").textContent="⚠️ راجع الكلمة المظللة وأعدها"}
+  else if(pos<words.length)$("msg").textContent="";
+}
+let errsAtBase=0;
+
+// ---------- speech ----------
+function start(){
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){$("msg").textContent="المتصفح لا يدعم التعرف على الصوت — استخدم Chrome أو Edge";return}
+  if(pos>=words.length)resetState();
+  listening=true; $("mic").textContent="⏹ إيقاف"; $("mic").classList.add("on");
+  newSession(SR);
+}
+function newSession(SR){
+  if(!listening)return;
+  base=pos; errsAtBase=errs;
+  rec=new SR(); rec.lang="ar-SA"; rec.continuous=true; rec.interimResults=true; rec.maxAlternatives=3;
+  rec.onresult=ev=>{
+    let spoken=[],txt="";
+    for(let i=0;i<ev.results.length;i++){
+      const r=ev.results[i];
+      // choose best alternative by similarity to upcoming expected words
+      let best=r[0].transcript;
+      if(r.length>1){let bs=-1;for(let a=0;a<r.length;a++){const ws=r[a].transcript.trim().split(/\s+/);const s=sim(ws[0]||"",words[Math.min(pos,words.length-1)].tok);if(s>bs){bs=s;best=r[a].transcript}}}
+      txt+=best+" ";
+    }
+    spoken=txt.trim().split(/\s+/).filter(Boolean);
+    $("live").textContent="🎧 "+txt.trim();
+    match(spoken);
+  };
+  rec.onerror=e=>{ if(e.error==="not-allowed"||e.error==="service-not-allowed"){$("msg").textContent="يرجى السماح باستخدام الميكروفون";listening=false;stopUI()} };
+  rec.onend=()=>{ if(listening)newSession(SR); };
+  try{rec.start()}catch(e){}
+}
+function stopUI(){$("mic").textContent="🎙️ ابدأ التسميع";$("mic").classList.remove("on")}
+function stop(){listening=false;try{rec&&rec.abort()}catch(e){};stopUI()}
+$("mic").onclick=()=>listening?stop():start();
+$("reset").onclick=()=>{stop();resetState()};
+$("hintBtn").onclick=()=>{ if(pos<words.length){words[pos].el.classList.add("hint");words[pos].el.style.color="var(--cur)";setTimeout(()=>{words[pos]&&(words[pos].el.style.color="")},1500)} };
+$("skipBtn").onclick=()=>{ if(pos<words.length){words[pos].state="miss";errs++;pos++;base=pos;errsAtBase=errs;render()} };
+</script>
+</body>
+</html>
