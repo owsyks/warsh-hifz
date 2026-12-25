@@ -1,4 +1,4 @@
-const V = "warsh-v3";
+const V = "warsh-v4";
 const CORE = [
   "./",
   "index.html",
@@ -18,7 +18,7 @@ self.addEventListener("install", (e) => {
 self.addEventListener("activate", (e) => {
   e.waitUntil(
     caches.keys()
-      .then((ks) => Promise.all(ks.filter((k) => k !== V && k !== "warsh-acoustic-model-v1").map((k) => caches.delete(k))))
+      .then((ks) => Promise.all(ks.filter((k) => k !== V && k !== "warsh-acoustic-model-v2").map((k) => caches.delete(k))))
       .then(() => clients.claim())
   );
 });

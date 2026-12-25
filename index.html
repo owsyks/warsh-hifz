@@ -124,7 +124,7 @@ footer a{color:#7bdcb5}
   <!-- Model Status Panel -->
   <div class="panel">
     <div class="model-bar">
-      <span class="pill"><i class="dot" id="modelDot"></i><span id="modelStatus">نموذج ورش الصوتي (salam-warsh) جاهز للتحميل عند الحاجة (22 MB)</span></span>
+      <span class="pill"><i class="dot" id="modelDot"></i><span id="modelStatus">نموذج ورش الصوتي الدقيق (salam-warsh fp32) جاهز للتحميل عند الحاجة (79 MB)</span></span>
       <button id="preloadBtn" class="sec sm">⬇ تحميل النموذج الآن</button>
     </div>
     <div class="progress-track" id="modelTrack"><i id="modelFill"></i></div>
@@ -723,8 +723,8 @@ $("clearProg").onclick = () => {
   // Check if model is already cached locally
   if ("caches" in window) {
     try {
-      const c = await caches.open("warsh-acoustic-model-v1");
-      if (await c.match("https://huggingface.co/safisaf5/salam-warsh/resolve/main/onnx/model-int8.onnx")) {
+      const c = await caches.open("warsh-acoustic-model-v2");
+      if (await c.match("https://huggingface.co/safisaf5/salam-warsh/resolve/main/onnx/model-fp32.onnx")) {
         $("modelDot").className = "dot ready";
         $("modelStatus").textContent = "نموذج ورش الصوتي محفوظ محليًا وجاهز فورًا";
         $("preloadBtn").textContent = "⚡ تهيئة النموذج";

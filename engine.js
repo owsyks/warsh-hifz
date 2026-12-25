@@ -1,12 +1,12 @@
 // Browser Warsh Acoustic Phoneme & Tashkeel Recognition Engine
-// Runs safisaf5/salam-warsh (int8 ONNX, 22.1 MB, trained on 84,331 Warsh clips)
-// directly inside the browser via onnxruntime-web with Cache API persistence.
+// Runs safisaf5/salam-warsh (fp32 ONNX, 79 MB, trained on 84,331 Warsh clips)
+// directly inside the browser via onnxruntime-web WASM with Cache API persistence.
 
 import { computeWhisperMel, resampleTo16k } from "./mel.js";
 import { decodeCTC, verifyRecitation } from "./verifier.js";
 
-const MODEL_URL = "https://huggingface.co/safisaf5/salam-warsh/resolve/main/onnx/model-int8.onnx";
-const MODEL_CACHE = "warsh-acoustic-model-v1";
+const MODEL_URL = "https://huggingface.co/safisaf5/salam-warsh/resolve/main/onnx/model-fp32.onnx";
+const MODEL_CACHE = "warsh-acoustic-model-v2";
 const ORT_BASE = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
 
 let ortSession = null;
@@ -27,11 +27,11 @@ async function fetchModelBytes(onProgress) {
     } catch (_) {}
   }
 
-  onProgress?.({ stage: "download", pct: 0, msg: "جارٍ تنزيل نموذج ورش الصوتي الدقيق (22 ميغابايت — مرة واحدة فقط)..." });
+  onProgress?.({ stage: "download", pct: 0, msg: "جارٍ تنزيل نموذج ورش الصوتي الدقيق (79 ميغابايت — مرة واحدة فقط)..." });
   const resp = await fetch(MODEL_URL, { mode: "cors" });
   if (!resp.ok) throw new Error(`تعذر تنزيل النموذج الصوتي (HTTP ${resp.status})`);
 
-  const total = Number(resp.headers.get("content-length")) || 23176147;
+  const total = Number(resp.headers.get("content-length")) || 82524290;
   const reader = resp.body?.getReader();
   let bytes;
 
